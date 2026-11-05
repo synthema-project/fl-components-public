@@ -42,9 +42,15 @@ PYINPUT
                     python3 -m venv .ci-uv
                     .ci-uv/bin/python -m pip install 'uv==0.11.19'
                     export UV_EXECUTABLE="$WORKSPACE/.ci-uv/bin/uv"
-                    python3 scripts/lock_dependencies.py
+                    if git ls-files --error-unmatch uv.lock >/dev/null 2>&1; then
+                        # A committed lock is authoritative: fail if it is stale.
+                        python3 scripts/lock_dependencies.py
+                    else
+                        # Jenkins may retain an ignored lock from an earlier build.
+                        python3 scripts/lock_dependencies.py --update
+                    fi
                 '''
-                // Bootstrap artifact: commit it to make subsequent builds check-only.
+                // Archive the resolved dependencies; a committed lock makes builds check-only.
                 archiveArtifacts artifacts: 'uv.lock', fingerprint: true
             }
         }
