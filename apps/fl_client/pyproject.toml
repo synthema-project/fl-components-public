@@ -40,8 +40,8 @@ addopts = [
 target-version = "py311"
 
 [project.optional-dependencies]
-aml-full = ["model-store-interface[aml]==0.6.5"]
-scd-full = ["model-store-interface[scd]==0.6.5"]
+aml-full = ["model-store-interface[aml]==0.6.6"]
+scd-full = ["model-store-interface[scd]==0.6.6"]
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]
