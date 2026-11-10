@@ -297,7 +297,7 @@ def generate_reports(pool_id, object_uri, use_case, state):
     partitions = state['data_partitions']
     if 'test' not in partitions:
         raise ValueError('Privacy evaluation requires an independent test partition')
-    synthetic = pd.read_csv(download_object(object_uri))
+    synthetic = pd.read_csv(download_object(object_uri, storage="central"))
     with tempfile.TemporaryDirectory(prefix='pool-validation-') as directory:
         work = Path(directory)
         # Pickles are created and consumed only in this private temporary directory.

@@ -81,7 +81,7 @@ def load_data(
         )
 
     evaluation = json.loads(evaluation_config_json) if evaluation_config_json else None
-    partitions, schema = load_partitions(dataset_paths, download_object, evaluation)
+    partitions, schema = load_partitions(dataset_paths, lambda path: download_object(path, storage="local"), evaluation)
     if full_reporting_enabled():
         if not metadata_json or not evaluation_config_json:
             raise ValueError('Full validation requires the frozen central metadata/evaluation pair')
@@ -307,7 +307,7 @@ def validate_synthetic_pool(pool_id: str, object_uri: str, use_case: str,
     holdout = global_vars.get("data_partitions", {}).get("test")
     if holdout is None:
         raise ValueError("AML utility reporting requires an independent test/holdout partition")
-    synthetic = pd.read_csv(download_object(object_uri))
+    synthetic = pd.read_csv(download_object(object_uri, storage="central"))
     reporting_python = os.getenv("AML_UTILITY_PYTHON")
     if not reporting_python and os.getenv("VALIDATION_PROFILE") == "aml":
         reporting_python = "/opt/aml-utility/bin/python"

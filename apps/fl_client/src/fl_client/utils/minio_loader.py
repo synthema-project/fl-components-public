@@ -6,17 +6,43 @@ from minio import Minio
 from pandas import DataFrame
 
 
-def _get_minio_client() -> Minio:
-    endpoint = os.getenv("MINIO_ENDPOINT")
+def _minio_settings(storage: str = "central") -> dict:
+    if storage not in {"local", "central"}:
+        raise ValueError("MinIO storage must be local or central")
+    prefix = f"MINIO_{storage.upper()}_"
+    scoped_endpoint = os.getenv(prefix + "ENDPOINT")
+    endpoint = scoped_endpoint or os.getenv("MINIO_ENDPOINT")
     if not endpoint:
-        raise RuntimeError("MINIO_ENDPOINT must be configured")
-    endpoint = endpoint.removeprefix("http://").removeprefix("https://")
-    return Minio(
-        endpoint=endpoint,
-        access_key=os.getenv("MINIO_ACCESS_KEY"),
-        secret_key=os.getenv("MINIO_SECRET_KEY"),
-        secure=os.getenv("MINIO_SECURE", "true").lower() == "true",
-    )
+        raise RuntimeError(f"{prefix}ENDPOINT (or legacy MINIO_ENDPOINT) must be configured")
+    # Never silently send legacy/local credentials to a newly configured host.
+    if scoped_endpoint:
+        access_key = os.getenv(prefix + "ACCESS_KEY")
+        secret_key = os.getenv(prefix + "SECRET_KEY")
+        if not access_key or not secret_key:
+            raise RuntimeError(f"{prefix}ACCESS_KEY and {prefix}SECRET_KEY must be configured")
+    else:
+        access_key = os.getenv("MINIO_ACCESS_KEY")
+        secret_key = os.getenv("MINIO_SECRET_KEY")
+    return {
+        "endpoint": endpoint.removeprefix("http://").removeprefix("https://").rstrip("/"),
+        "access_key": access_key,
+        "secret_key": secret_key,
+        "secure": os.getenv(prefix + "SECURE", os.getenv("MINIO_SECURE", "true")).lower() == "true",
+    }
+
+
+def _get_minio_client(storage: str = "central") -> Minio:
+    return Minio(**_minio_settings(storage))
+
+
+def _object_url(bucket: str, key: str) -> str:
+    settings = _minio_settings("central")
+    scheme = "https" if settings["secure"] else "http"
+    return f"{scheme}://{settings['endpoint']}/{bucket}/{key}"
+
+
+def _local_bucket() -> str:
+    return os.getenv("MINIO_LOCAL_BUCKET") or os.getenv("MINIO_BUCKET_NAME", "data-annotation")
 
 
 def upload_dataframe(data: DataFrame, *, use_case: str, model_name: str, node_name: str) -> str:
@@ -28,8 +54,7 @@ def upload_dataframe(data: DataFrame, *, use_case: str, model_name: str, node_na
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
     client.put_object(bucket, key, io.BytesIO(payload), length=len(payload), content_type="text/csv")
-    scheme = "https" if os.getenv("MINIO_SECURE", "true").lower() == "true" else "http"
-    return f"{scheme}://{os.getenv('MINIO_ENDPOINT')}/{bucket}/{key}"
+    return _object_url(bucket, key)
 
 
 def upload_json(payload: dict, *, use_case: str, model_name: str, node_name: str, filename: str) -> str:
@@ -41,8 +66,7 @@ def upload_json(payload: dict, *, use_case: str, model_name: str, node_name: str
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
     client.put_object(bucket, key, io.BytesIO(encoded), length=len(encoded), content_type="application/json")
-    scheme = "https" if os.getenv("MINIO_SECURE", "true").lower() == "true" else "http"
-    return f"{scheme}://{os.getenv('MINIO_ENDPOINT')}/{bucket}/{key}"
+    return _object_url(bucket, key)
 
 
 def upload_html(html: str, *, use_case: str, model_name: str, node_name: str,
@@ -55,40 +79,36 @@ def upload_html(html: str, *, use_case: str, model_name: str, node_name: str,
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
     client.put_object(bucket, key, io.BytesIO(payload), length=len(payload), content_type="text/html")
-    scheme = "https" if os.getenv("MINIO_SECURE", "true").lower() == "true" else "http"
-    return f"{scheme}://{os.getenv('MINIO_ENDPOINT')}/{bucket}/{key}"
+    return _object_url(bucket, key)
 
 
-def download_object(object_path: str) -> str:
+def download_object(object_path: str, *, storage: str | None = None) -> str:
+    """Read local datasets or central pools without taking credentials from a URI.
+
+    Canonical s3:// synthetic/report bucket URIs select central storage. Legacy
+    dataset URLs select local storage; callers can explicitly select either role.
     """
-    object_path example:
-    obstorageapi.k8s.synthema.rid-intrasoft.eu/aml1_NODE1_file.csv
-
-    Returns local temporary file path.
-    """
-
     parsed = urlparse(object_path if "://" in object_path else f"https://{object_path}")
-
-    configured_endpoint = (os.getenv("MINIO_ENDPOINT") or "").removeprefix("http://").removeprefix("https://")
-    bucket = parsed.netloc
+    central_buckets = {
+        os.getenv("MINIO_SYNTHETIC_BUCKET", "synthetic-data-for-inference"),
+        os.getenv("MINIO_REPORT_BUCKET", "synthetic-validation-reports"),
+    }
+    if storage is None:
+        storage = "central" if parsed.scheme == "s3" and parsed.netloc in central_buckets else "local"
     if parsed.scheme == "s3":
-        bucket = parsed.netloc
-    elif configured_endpoint:
-        # The catalogue's public URL identifies the MinIO gateway, not the
-        # bucket.  Dataset objects are all stored in the ingestion bucket.
-        bucket = os.getenv("MINIO_BUCKET_NAME", "data-annotation")
-    object_name = parsed.path.lstrip("/")
-    if "://" not in object_path and "/" not in object_path:
-        bucket = os.getenv("MINIO_BUCKET_NAME", "data-annotation")
-        object_name = object_path
-
+        bucket, object_name = parsed.netloc, parsed.path.lstrip("/")
+    else:
+        bucket = _local_bucket() if storage == "local" else os.getenv("MINIO_SYNTHETIC_BUCKET", "synthetic-data-for-inference")
+        object_name = parsed.path.lstrip("/")
+        if "://" not in object_path and "/" not in object_path:
+            object_name = object_path
+        # Accept both legacy gateway/key URLs and gateway/bucket/key URLs.
+        if object_name.startswith(bucket + "/"):
+            object_name = object_name[len(bucket) + 1:]
     local_filename = object_name.split("/")[-1]
     local_path = f"/tmp/{local_filename}"
-
-    client = _get_minio_client()
-
+    client = _get_minio_client(storage)
     client.fget_object(bucket, object_name, local_path)
-
     return local_path
 
 

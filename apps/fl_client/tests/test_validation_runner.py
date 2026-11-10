@@ -260,7 +260,7 @@ def test_publication_uses_original_partitions_and_original_report_content(tmp_pa
     metadata = SynthemaDatasetModel.model_validate(
         json.loads((tmp_path / 'configuration.json').read_text())['dataset_meta'])
     monkeypatch.setenv('VALIDATION_PROFILE', 'aml-full')
-    monkeypatch.setattr(minio_loader, 'download_object', lambda _: str(synthetic))
+    monkeypatch.setattr(minio_loader, 'download_object', lambda _, **kwargs: str(synthetic))
     uploads = []
     def upload(content, **kwargs):
         uploads.append((content, kwargs))
