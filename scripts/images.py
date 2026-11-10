@@ -173,6 +173,8 @@ def untag_image(client, config, tag):
         try:
             client.images.remove(f"{img['name']}:{tag}")
             print(f"[OK] Removed tag {tag} from {img['name']}")
+        except ImageNotFound:
+            print(f"[INFO] No tag {tag} on {img['name']}; nothing to remove")
         except APIError as e:
             print(f"[ERROR] Failed to remove tag {tag}: {e}")
 
