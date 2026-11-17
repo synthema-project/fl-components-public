@@ -18,6 +18,7 @@ from mlflow.pyfunc import (
 from mlflow.utils.mlflow_tags import MLFLOW_PARENT_RUN_ID
 
 from .utils import ensure_bool, MutableBoolean
+from .catalogue_auth import keycloak_access_token
 
 logger = structlog.get_logger(__name__)
 
@@ -107,56 +108,23 @@ _current_config = __Config
 _mlflow_client = cast(MlflowClient, None)
 
 # --- restapi metrics proxy config -------------------------------------------
-# Metrics are logged through the restapi proxy (the same component the dashboard
-# reads them from) instead of writing to MLflow directly. The client
-# authenticates to the proxy with a Keycloak service-account (client_credentials)
-# token. All values come from the environment (wired via Helm).
+# Metrics use the REST API proxy and the same configured Keycloak grant as
+# catalogue requests: dedicated-user password or service-client credentials.
 _FL_RESTAPI_URL = os.getenv("FL_RESTAPI_URL")
-_KEYCLOAK_SERVER_URL = os.getenv("KEYCLOAK_SERVER_URL")
-_KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM_NAME")
-_KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID")
-_KEYCLOAK_CLIENT_SECRET = os.getenv("KEYCLOAK_CLIENT_SECRET")
 
 _service_token: Optional[str] = None
 _service_token_exp: float = 0.0
 
 
 def _get_service_token() -> str:
-    """Return a cached Keycloak service-account access token, refreshing it
-    shortly before expiry.
-
-    Uses the ``client_credentials`` grant so the headless fl-client can
-    authenticate to the restapi metrics proxy without a human user.
-    """
+    """Cache a token for the configured user or service client until near expiry."""
     global _service_token, _service_token_exp
     now = time.time()
     if _service_token and now < _service_token_exp - 30:
         return _service_token
-    if not (
-        _KEYCLOAK_SERVER_URL
-        and _KEYCLOAK_REALM
-        and _KEYCLOAK_CLIENT_ID
-        and _KEYCLOAK_CLIENT_SECRET
-    ):
-        raise RuntimeError(
-            "Keycloak service-account is not configured "
-            "(need KEYCLOAK_SERVER_URL, KEYCLOAK_REALM_NAME, "
-            "KEYCLOAK_CLIENT_ID, KEYCLOAK_CLIENT_SECRET)."
-        )
-    response = requests.post(
-        f"{_KEYCLOAK_SERVER_URL}/realms/{_KEYCLOAK_REALM}/protocol/openid-connect/token",
-        data={
-            "grant_type": "client_credentials",
-            "client_id": _KEYCLOAK_CLIENT_ID,
-            "client_secret": _KEYCLOAK_CLIENT_SECRET,
-        },
-        timeout=10,
-        verify=False,
-    )
-    response.raise_for_status()
-    body = response.json()
-    _service_token = body["access_token"]
-    _service_token_exp = now + float(body.get("expires_in", 300))
+    token, lifetime = keycloak_access_token(allow_legacy=False)
+    _service_token = token
+    _service_token_exp = now + lifetime
     return _service_token
 
 
