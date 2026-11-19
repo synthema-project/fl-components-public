@@ -99,6 +99,16 @@ def delete_model_permission_(payload: PermissionRequest, current_user: UserClaim
 router = APIRouter(prefix="/mlflow", tags=["mlflow"])
 
 # --- Model upload ---
+@router.get("/models/configuration/{use_case}",
+            summary="Retrieve the published configuration for an MSI model upload")
+def get_model_configuration(
+    use_case: str, version: str | None = None,
+    user: UserClaims = Depends(require_authentication),
+):
+    from restapi.helpers.model_configuration import model_configuration
+    return model_configuration(use_case, version)
+
+
 @router.post("/models/upload", status_code=201,
              summary="Upload and register an MSI MLflow model")
 def upload_model(
