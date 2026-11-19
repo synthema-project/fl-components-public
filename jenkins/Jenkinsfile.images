@@ -4,6 +4,7 @@ pipeline {
     parameters {
         choice(name: 'NETWORK_PROFILE', choices: ['AML', 'SCD'], description: 'Disease network; builds the matching full validation image profile')
         string(name: 'IMAGE_TAG', defaultValue: '', trim: true, description: 'Optional full Harbor release tag, e.g. 1.0.1-aml-full or 1.0.1-scd-full; must match NETWORK_PROFILE. Empty uses version file plus profile')
+        string(name: 'MSI_VERSION', defaultValue: '', trim: true, description: 'Optional exact MSI release, e.g. 0.6.9. Overrides all workspace MSI pins for this build and regenerates the lock; empty uses committed pins')
         string(name: 'SYNTHEMA_PYPI_URL', defaultValue: 'https://pypi.synthema.rid-intrasoft.eu/simple/', description: 'Shared PyPI simple index for MSI and all validation packages; omit credentials from the URL')
         string(name: 'SYNTHEMA_PYPI_USERNAME', defaultValue: '', description: 'Shared PyPI username for MSI, validation, privacy and fidelity; empty for anonymous access')
         password(name: 'SYNTHEMA_PYPI_PASSWORD', defaultValue: '', description: 'Shared PyPI password; leave both PyPI inputs empty for anonymous access')
@@ -54,7 +55,11 @@ PYINPUT
                     python3 -m venv .ci-uv
                     .ci-uv/bin/python -m pip install 'uv==0.11.19'
                     export UV_EXECUTABLE="$WORKSPACE/.ci-uv/bin/uv"
-                    if git ls-files --error-unmatch uv.lock >/dev/null 2>&1; then
+                    if [ -n "$MSI_VERSION" ]; then
+                        # Explicit build override: keep base dependencies and disease extras aligned.
+                        python3 scripts/set_msi_version.py
+                        python3 scripts/lock_dependencies.py --update
+                    elif git ls-files --error-unmatch uv.lock >/dev/null 2>&1; then
                         # A committed lock is authoritative: fail if it is stale.
                         python3 scripts/lock_dependencies.py
                     else
@@ -63,7 +68,7 @@ PYINPUT
                     fi
                 '''
                 // Archive the resolved dependencies; a committed lock makes builds check-only.
-                archiveArtifacts artifacts: 'uv.lock', fingerprint: true
+                archiveArtifacts artifacts: 'uv.lock,apps/*/pyproject.toml,common/pyproject.toml,e2e/pyproject.toml', fingerprint: true
             }
         }
         stage('Build images') {
