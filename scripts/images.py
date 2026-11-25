@@ -71,6 +71,10 @@ def parse_args():
         "--registry", type=str, help="Registry prefix (required for push)."
     )
     parser.add_argument(
+        "--push-timeout", type=int, default=1800,
+        help="Maximum seconds for each docker push (default: 1800).",
+    )
+    parser.add_argument(
         "--old-tag", type=str, help="Old tag (required for mode 'tag')."
     )
     parser.add_argument(
@@ -179,40 +183,32 @@ def untag_image(client, config, tag):
             print(f"[ERROR] Failed to remove tag {tag}: {e}")
 
 
-def push_images(client: docker.DockerClient, config, tag, registry):
-    """Push images to a registry."""
+def push_images(client: docker.DockerClient, config, tag, registry, timeout=1800):
+    """Push with live Docker CLI progress and a bounded time per image."""
     if not tag or not registry:
-        print("[ERROR] --tag and --registry are required for pushing.")
-        return
+        raise ValueError('--tag and --registry are required for pushing')
+    if timeout <= 0:
+        raise ValueError('--push-timeout must be positive')
 
-    new_imgs = []
-
-    for img in config["images"]:
+    for index, img in enumerate(config['images'], 1):
         local_tag = f"{img['name']}:{tag}"
         full_tag = f"{registry.rstrip('/')}/{img['name']}:{tag}"
+        print(f"[INFO] Preparing push {index}/{len(config['images'])}: {local_tag} -> {full_tag}", flush=True)
+        local_image = client.images.get(local_tag)
+        if not local_image.tag(full_tag):
+            raise RuntimeError(f'Failed to tag {local_tag} as {full_tag}')
+        print(f'[INFO] Pushing {full_tag} (timeout: {timeout}s)', flush=True)
         try:
-            # Ensure the image exists locally
-            local_image = client.images.get(local_tag)
-
-            # Tag the image for the registry
-            local_image.tag(full_tag)
-            new_imgs.append(client.images.get(full_tag))
-            print(f"[INFO] Tagged {local_tag} as {full_tag}")
-
-            # Push the image to the registry
-            for line in client.images.push(
-                repository=full_tag, stream=True, decode=True
-            ):
-                if "error" in line:
-                    raise RuntimeError(f"Push failed for {full_tag}")
-
-            print(f"[OK] Successfully pushed {full_tag}")
-        except ImageNotFound:
-            print(f"[ERROR] Local image not found: {local_tag}")
-            raise
-        except APIError as e:
-            print(f"[ERROR] API error during push for {full_tag}: {e}")
-            raise
+            # Inherit stdout/stderr so Jenkins sees layer progress and registry
+            # errors immediately. Use the same Docker CLI login/context as CI.
+            subprocess.run(['docker', 'push', full_tag], check=True, timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(f'Push timed out after {timeout}s: {full_tag}; '
+                               'inspect Docker daemon and registry connectivity/storage') from error
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f'Push failed (exit {error.returncode}): {full_tag}; '
+                               'see Docker/registry error above') from error
+        print(f'[OK] Successfully pushed {full_tag}', flush=True)
 
 
 def test_images(client: docker.DockerClient, config, tag):
@@ -324,7 +320,7 @@ def main():
     elif args.mode == "untag":
         untag_image(client, config, args.tag)
     elif args.mode == "push":
-        push_images(client, config, args.tag, args.registry)
+        push_images(client, config, args.tag, args.registry, timeout=args.push_timeout)
     elif args.mode == "test":
         test_images(client, config, args.tag)
     else:

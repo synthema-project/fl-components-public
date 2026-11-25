@@ -10,6 +10,7 @@ pipeline {
         password(name: 'SYNTHEMA_PYPI_PASSWORD', defaultValue: '', description: 'Shared PyPI password; leave both PyPI inputs empty for anonymous access')
     }
     environment {
+        PYTHONUNBUFFERED = '1'
         DOCKER_REG = 'harbor.synthema.rid-intrasoft.eu'
         DOCKER_REPO = '/fl/'
         VALIDATION_PROFILE = "${params.NETWORK_PROFILE.toLowerCase()}-full"
@@ -100,6 +101,7 @@ PYINPUT
             }
         }
         stage('Push images') {
+            options { timeout(time: 180, unit: 'MINUTES') }
             when { expression { env.FL_SOURCE_BRANCH == 'origin/dev' } }
             steps {
                 withCredentials([usernamePassword(credentialsId: 'harbor-jenkins-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
@@ -107,7 +109,7 @@ PYINPUT
                         set -eu
                         printf '%s' "$REG_PASS" | docker login --username "$REG_USER" --password-stdin "$DOCKER_REG"
                         python3 scripts/images.py --mode tag --old-tag "$CI_IMAGE_TAG" --new-tag "$RELEASE_IMAGE_TAG"
-                        python3 scripts/images.py --mode push --tag "$RELEASE_IMAGE_TAG" --registry "$DOCKER_REG$DOCKER_REPO"
+                        python3 scripts/images.py --mode push --tag "$RELEASE_IMAGE_TAG" --registry "$DOCKER_REG$DOCKER_REPO" --push-timeout 1800
                     '''
                 }
             }
