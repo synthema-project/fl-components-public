@@ -14,9 +14,16 @@ class Status(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
+class TrainingEvent(BaseModel):
+    timestamp: datetime
+    message: str
+
+
 class TaskStatus(BaseModel):
     id: int
-    status: Status
+    status: Status | None = None
+    failure_reason: str | None = None
+    training_events: list[TrainingEvent] | None = None
 
 
 class TaskBase(SQLModel):
@@ -50,6 +57,8 @@ class TaskBase(SQLModel):
 class TaskRead(TaskBase, table=True):
     id: int = Field(default=None, primary_key=True, nullable=False)
     status: Status = Field(default=Status.PENDING, sa_column=Column(Enum(Status)))
+    failure_reason: str | None = Field(default=None)
+    training_events: list[dict] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
         nullable=False,

@@ -166,11 +166,11 @@ def restore_run_(payload: dict, user: UserClaims = Depends(require_authenticatio
     return restore_run(payload, user)
 
 @router.post("/runs/metrics")
-def get_run_metric(run_id: str, key: str,  user: UserClaims = Depends(require_authentication)):
-    return get_run_metrics(run_id,key, user)
+def get_run_metric(run_id: str, key: str, user: UserClaims = Depends(require_authentication)):
+    return get_run_metrics(run_id, key, user)
 
 @router.post("/runs/metrics/all")
-def get_run_metrics(run_id: str, user: UserClaims = Depends(require_authentication)):
+def get_run_metrics_all(run_id: str, user: UserClaims = Depends(require_authentication)):
     return get_all_run_metrics(run_id, user)
 
 @router.post("/runs/metrics/log")

@@ -159,7 +159,6 @@ def set_run_config_if(msg: Message, global_vars: dict) -> Message:
         global_vars["node_name"],
         content["model_name"],
         content["model_version"],
-        global_vars["data_path"],
     )
     global_vars["model_name"] = content["model_name"]
     global_vars["model_version"] = content["model_version"]

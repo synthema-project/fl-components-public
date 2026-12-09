@@ -111,13 +111,14 @@ def setup_mlflow(tracking_url: str, is_central_node: bool = False) -> None:
 
 
 @ensure_bool(_initialized)
-def create_parent_run(run_name: str, experiment_name: str) -> tuple[str, str]:
+def create_parent_run(run_name: str, experiment_name: str, task_id: int | None = None) -> tuple[str, str]:
     """
     Creates a parent run in the MLflow experiment.
 
     Args:
         run_name (str): Name of the parent run.
         experiment_name (str): Name of the experiment to create the run in.
+        task_id (int | None): Task ID used to associate the run with its task.
 
     Returns:
         tuple[str, str]: A tuple containing the run ID and experiment ID of the parent run.
@@ -126,7 +127,8 @@ def create_parent_run(run_name: str, experiment_name: str) -> tuple[str, str]:
     if not experiment:
         raise ValueError(f"Experiment {experiment_name} not found")
     experiment_id = experiment.experiment_id
-    run = _mlflow_client.create_run(experiment_id=experiment_id, run_name=run_name)
+    tags = {"synthema.task_id": str(task_id)} if task_id is not None else None
+    run = _mlflow_client.create_run(experiment_id=experiment_id, run_name=run_name, tags=tags)
     return run.info.run_id, run.info.experiment_id
 
 

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import requests
 from typing import Sequence
@@ -15,6 +16,7 @@ from schemas.task import TaskCreate, TaskRead, TaskStatus
 from restapi.auth import UserClaims, require_authentication
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+logger = logging.getLogger(__name__)
 
 
 async def get_rabbitmqs() -> dict[str, AsyncRabbitMQClient]:
@@ -28,7 +30,10 @@ async def get_rabbitmqs() -> dict[str, AsyncRabbitMQClient]:
     return {"status": rabbitmq_status, "dispatch": rabbitmq_dispatch}
 
 
-@router.get("/", response_model=list[TaskRead])
+@router.get(
+    "/", response_model=list[TaskRead],
+    response_model_exclude={"__all__": {"training_events"}},
+)
 async def get_tasks_all(
     session: AsyncSession = Depends(get_session),
     current_user: UserClaims = Depends(require_authentication),
@@ -48,7 +53,10 @@ async def get_task_by_id(
     return task
 
 
-@router.get("/user/{user_id}", response_model=list[TaskRead])
+@router.get(
+    "/user/{user_id}", response_model=list[TaskRead],
+    response_model_exclude={"__all__": {"training_events"}},
+)
 async def get_tasks_by_user(
     user_id: str, session: AsyncSession = Depends(get_session),
     current_user: UserClaims = Depends(require_authentication),
@@ -93,6 +101,7 @@ async def create_task(
             except ValueError as error:
                 raise HTTPException(422, str(error)) from error
             except (requests.RequestException, RuntimeError) as error:
+                logger.exception('Unable to freeze dataset configuration from catalogue')
                 raise HTTPException(503, 'Unable to freeze dataset configuration from catalogue') from error
         db_task = TaskRead.model_validate(task)
         session.add(db_task)

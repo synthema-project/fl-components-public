@@ -1,7 +1,7 @@
 from flwr.client import ClientApp
 from flwr.common import Context, Message
 import structlog
-from fl_client.config import FL_USE_CASE, MLFLOW_URL, NODE_NAME, DATA_PATH
+from fl_client.config import FL_USE_CASE, MLFLOW_URL, NODE_NAME
 from fl_client.interface import (
     clean_config_if,
     custom_metadata_if,
@@ -33,6 +33,29 @@ from interfaces.mlflow_client import setup_mlflow
 
 logger = structlog.get_logger()
 
+
+def log_msi_runtime():
+    """Expose installed schema compatibility through container logs."""
+    try:
+        from importlib.metadata import version
+        from model_store_interface.metadata.models.evaluation_configuration import SurvivalEndpoint
+
+        logger.info(
+            "MSI runtime schema",
+            node=NODE_NAME,
+            msi_version=version("model-store-interface"),
+            survival_covariates_supported="covariates" in SurvivalEndpoint.model_fields,
+        )
+    except Exception as error:
+        logger.warning(
+            "Unable to inspect MSI runtime schema",
+            node=NODE_NAME,
+            error_type=type(error).__name__,
+        )
+
+
+log_msi_runtime()
+
 global_vars = {
     "data": None,
     "local_learner": None,
@@ -40,7 +63,6 @@ global_vars = {
     "model_meta": None,
     "use_case": FL_USE_CASE,
     "node_name": NODE_NAME,
-    "data_path": DATA_PATH,
     "SMPC_enabled": False,
     "peers": None,
     "peer_stubs": None,

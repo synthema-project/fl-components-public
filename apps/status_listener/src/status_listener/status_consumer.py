@@ -1,6 +1,6 @@
 import structlog
 from status_listener.db import get_session
-from schemas.task import TaskRead, TaskStatus
+from schemas.task import Status, TaskRead, TaskStatus
 from status_listener import config
 from interfaces.rabbitmq_client import setup_rabbitmq
 
@@ -27,9 +27,19 @@ async def process_status_update(message: str) -> None:
         async for session in get_session():
             task = await session.get(TaskRead, int(task_id))
             if task:
-                task.change_status(new_status)
+                if new_status is not None:
+                    task.change_status(new_status)
+                    if parsed_status.failure_reason is not None or new_status != Status.FAILED:
+                        task.failure_reason = parsed_status.failure_reason if new_status == Status.FAILED else None
+                if parsed_status.training_events is not None and (
+                    new_status is not None or task.status == Status.RUNNING
+                ):
+                    task.training_events = [
+                        event.model_dump(mode="json") for event in parsed_status.training_events
+                    ]
                 await session.commit()
-                logger.info(f"Task {task_id} updated to {new_status}")
+                if new_status is not None:
+                    logger.info(f"Task {task_id} updated to {new_status}")
             else:
                 logger.warning(f"Task {task_id} not found in DB")
     except Exception as e:

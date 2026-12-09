@@ -402,15 +402,15 @@ def log_metrics(
 
 @ensure_bool(_configured)
 @ensure_bool(_initialized)
-def set_dataset_signature(node_name: str, path: str, run_id: str) -> None:
+def set_dataset_signature(node_name: str, path: str, run_id: str | None = None) -> None:
     """
     Logs the dataset signature used for training a model to MLflow.
 
     Args:
         node_name (str): The name of the node associated with the dataset.
         path (str): The path to the dataset source.
-        run_id (str): The run ID under which the dataset is logged.
+        run_id (str): Legacy argument. The dataset is logged to the active run.
     """
     source = HTTPDatasetSource(f"{node_name}://{path}")
-    dataset = MetaDataset(source)  # type: ignore
+    dataset = MetaDataset(source, name=path.rsplit("/", 1)[-1])
     mlflow.log_input(dataset, "training")

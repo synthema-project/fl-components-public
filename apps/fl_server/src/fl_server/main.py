@@ -1,11 +1,14 @@
 import asyncio
 import argparse
+from collections import deque
+from datetime import datetime, timezone
+from threading import Lock
 import structlog
 from fl_server import config
 from fl_server.app import get_serverapp
 from fl_server.utils.app_utils import run_server_app
 from fl_server.interfaces import rabbitmq_client, mlflow_client
-from fl_server.schemas.task import TaskRead, TaskStatus, Status
+from fl_server.schemas.task import TaskRead, TaskStatus, Status, TrainingEvent
 
 logger = structlog.get_logger()
 
@@ -61,31 +64,55 @@ async def _process_task(
     rabbitmq_status: rabbitmq_client.AsyncRabbitMQClient,
 ) -> None:
     """Handles the execution of a federated learning task."""
+    events: deque[TrainingEvent] = deque(maxlen=100)
+    event_lock = Lock()
+
+    def report_event(message: str) -> None:
+        with event_lock:
+            events.append(TrainingEvent(timestamp=datetime.now(timezone.utc), message=message))
+
+    def snapshot() -> list[TrainingEvent]:
+        with event_lock:
+            return list(events)
+
     try:
         logger.info("Processing task", task_id=task.id)
-        app = get_serverapp(task, rabbitmq_dispatch)
-
-        # Publish "running" status
-        task_status = TaskStatus(id=task.id, status=Status.RUNNING)
+        report_event("Training task started.")
+        app = get_serverapp(task, rabbitmq_dispatch, report_event)
+        published = snapshot()
+        task_status = TaskStatus(id=task.id, status=Status.RUNNING, training_events=published)
         await rabbitmq_status.publish_message(task_status.model_dump_json())
 
-        # Run the FL process
-        await asyncio.to_thread(
-            run_server_app,
-            app,
-            superlink_url,
-        )
+        worker = asyncio.create_task(asyncio.to_thread(run_server_app, app, superlink_url))
+        while not worker.done():
+            done, _ = await asyncio.wait({worker}, timeout=5)
+            current = snapshot()
+            if not done and current != published:
+                update = TaskStatus(id=task.id, training_events=current)
+                try:
+                    await asyncio.wait_for(rabbitmq_status.publish_message(update.model_dump_json()), timeout=3)
+                    published = current
+                except Exception:
+                    logger.warning("Could not publish training progress", task_id=task.id)
+        await worker
 
-        # Publish "success" status
-        task_status = TaskStatus(id=task.id, status=Status.SUCCESS)
+        report_event("Training task completed successfully.")
+        task_status = TaskStatus(id=task.id, status=Status.SUCCESS, training_events=snapshot())
         await rabbitmq_status.publish_message(task_status.model_dump_json())
 
         logger.info("Task completed successfully", task_id=task.id)
 
     except Exception as e:
-        logger.error("Error processing task", task_id=task.id, error=str(e))
-        # Optionally publish a failure status
-        task_status = TaskStatus(id=task.id, status=Status.FAILED)
+        logger.exception("Error processing task", task_id=task.id)
+        phase = getattr(e, "training_phase", "Starting the training task")
+        failure_reason = f"{phase} failed ({type(e).__name__})."
+        report_event(failure_reason)
+        task_status = TaskStatus(
+            id=task.id,
+            status=Status.FAILED,
+            failure_reason=failure_reason,
+            training_events=snapshot(),
+        )
         await rabbitmq_status.publish_message(task_status.model_dump_json())
 
 

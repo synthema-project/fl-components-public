@@ -18,7 +18,7 @@ from fl_client.utils.minio_loader import upload_dataframe, upload_json, upload_h
 
 from model_store_interface import DatasetPartition
 from fl_client.metadata_contract import parse_metadata, variables, documents, evaluation_settings
-from fl_client.data_contract import load_partitions, prepare_partitions
+from fl_client.data_contract import load_partitions, partition_paths, prepare_partitions
 from fl_client.reporting_policy import utility_reporting_enabled, full_reporting_enabled
 
 logger = structlog.get_logger()
@@ -43,7 +43,7 @@ def set_run_config(
     node_name: str,
     model_name: str,
     model_version: int,
-    data_path: str,
+    data_path: str | None = None,
 ) -> None:
     mlflow_client.clean_current_config("FAILED")
     child_run_id = mlflow_client.create_child_run(
@@ -52,7 +52,8 @@ def set_run_config(
     mlflow_client.set_current_config(
         experiment_id, parent_run_id, child_run_id, model_name, model_version
     )
-    mlflow_client.set_dataset_signature(node_name, data_path, child_run_id)
+    if data_path is not None:
+        mlflow_client.set_dataset_signature(node_name, data_path, child_run_id)
 
 
 def load_data(
@@ -97,6 +98,14 @@ def load_data(
     global_vars["data"] = partitions["train"]
     global_vars["dataset"] = partitions["train"]
     global_vars["use_case"] = use_case
+
+    if mlflow_client.mlflow.active_run() is not None:
+        paths = partition_paths(dataset_paths)["train"]
+        for path in paths if isinstance(paths, list) else [paths]:
+            try:
+                mlflow_client.set_dataset_signature(global_vars["node_name"], path)
+            except Exception:
+                logger.exception("Could not log the training dataset to MLflow")
 
 
 def prepare_data(global_vars: dict) -> None:
