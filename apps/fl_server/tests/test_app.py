@@ -66,7 +66,7 @@ async def test_configure_mlflow(task, driver, node_ids):
         )
         await configure_mlflow(task, driver, node_ids)
 
-        mock_create_runs.assert_called_once_with(task.run_name, task.experiment_name)
+        mock_create_runs.assert_called_once_with(task.run_name, task.experiment_name, task.id)
         mock_set_config.assert_called_once()
         mock_set_run_config.assert_called_once()
 
@@ -184,7 +184,7 @@ def test_federated_server_app(task, driver, node_ids, parameters):
         mock_get_parameters.assert_called_once_with(driver, filtered_node_ids)
         mock_set_parameters.assert_called_once()
         mock_training_loop.assert_called_once_with(
-            driver, filtered_node_ids, parameters, task.num_global_iterations
+            driver, filtered_node_ids, parameters, task.num_global_iterations, None
         )
         mock_upload_model.assert_called_once_with(driver, filtered_node_ids, parameters)
         mock_clean_mlflow.assert_called_once()
